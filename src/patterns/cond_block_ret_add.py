@@ -58,11 +58,35 @@ W_BUGFIX_MESSAGE = 0.05             # weak descriptive
 PENALTY_INSTANCEOF_GUARD = 0.20     # Java 21 pattern matching idiom
 PENALTY_AUTHORIZATION_GUARD = 0.20  # permission / feature-flag guards
 PENALTY_LARGE_REFACTOR = 0.15       # many matches + large diff = refactor noise
-# Thresholds for the "large refactor" penalty. Calibrated to leave real
-# fixes (typically 1-3 matches, <50 lines changed) untouched while
-# catching commits like "Migrate to Java 21" (23 matches, 2089 lines).
+# Thresholds for the "large refactor" penalty.
+# LARGE_REFACTOR_MATCH_COUNT: minimum guard count before the diff-size check kicks in.
+# COND_LARGE_REFACTOR_DIFF_LINES: lower than the global LARGE_DIFF_LINES (200) because
+# condBlockRetAdd fires on many more structural patterns; a 150-line diff with 5+
+# guards already signals a refactor rather than a targeted fix.
 LARGE_REFACTOR_MATCH_COUNT = 5
-LARGE_REFACTOR_DIFF_LINES = 200
+COND_LARGE_REFACTOR_DIFF_LINES = config.COND_LARGE_REFACTOR_DIFF_LINES  # 150
+
+PENALTY_REFACTOR_OR_MIGRATION = 0.15  # commit message indicates migration/dependency bump
+PENALTY_ENUM_COMPARISON = 0.10        # guard condition compares against an enum/constant
+
+# v0.4.0: two new penalties grounded in the Defects4J Dissection definition.
+#
+# PENALTY_NEW_FILE_GUARD: a guard added in a brand-new file (GitHub status
+# "added") cannot fix a pre-existing bug because the code is new. Per the
+# Sobreira et al. (2018) definition, condBlockRetAdd patches *existing*
+# logic; the new-file case is new-feature guarding, not repair.
+# Exception: new methods inside existing files (status "modified") are
+# legitimate fix shapes — see Lang 23, Lang 64 — and are NOT penalised.
+#
+# PENALTY_PURE_NEW_STATE: when the condition tests state with no evidence
+# that the tested variables existed before the commit (var_was_used_before
+# is False AND fix_replaces_existing_use is False), the guard is likely
+# protecting newly introduced state rather than correcting a missing
+# boundary check in existing logic. Pan, Kim & Whitehead (2009) distinguish
+# "adding validation" (new code) from "fixing a missing check" (patching
+# existing behaviour); this penalty operationalises that distinction.
+PENALTY_NEW_FILE_GUARD = 0.15       # guard in a brand-new file → new feature
+PENALTY_PURE_NEW_STATE = 0.10       # condition tests only newly-added state
 
 DEFAULT_MIN_SCORE = config.DEFAULT_MIN_SCORE
 SCORE_LOW_MAX = config.SCORE_LOW_MAX
@@ -121,10 +145,26 @@ _AUTHORIZATION_RE = re.compile(
     r"|isAuthorized|isAuthenticated"
     r"|isAdministrator|isAdmin|isUserAdmin"
     r"|hasAccess|canAccess|allowedTo"
+    r"|hasRole|getRole|checkRole"
+    r"|canRead|canWrite|canExecute"
     r"|getFlagValue|isEnabled|isFeatureEnabled|isFeatureOn|isToggleOn"
     r"|FeatureFlag|FeatureToggle"
-    r")\b",
+    r")\b"
+    # camelCase boolean fields whose names end in Enabled/Disabled/Flag/Toggle
+    # (e.g. ``newBuildPageEnabled``, ``betaFeatureFlag``). These are accessed
+    # as plain field reads, not method calls, so they would otherwise escape
+    # the method-name patterns above.
+    r"|[a-z]\w*(?:Enabled|Disabled|Flag|Toggle)\b",
     re.IGNORECASE,
+)
+
+# Guard conditions that compare against an enum constant or a SCREAMING_SNAKE
+# constant (e.g. ``if (d == Direction.EXACT)``, ``if (mode == MAX_VALUE)``).
+# These represent normal business logic dispatching, not a missing boundary
+# check — apply a small penalty to reduce false positives.
+_ENUM_COMPARISON = re.compile(
+    r"==\s*[A-Z][A-Za-z0-9_]*\.[A-Z][A-Z0-9_]*\b"   # EnumType.CONSTANT
+    r"|==\s*[A-Z_]{3,}\b"                              # SCREAMING_SNAKE_CONSTANT
 )
 
 # Identifier extraction from a condition expression — used to test whether
@@ -158,15 +198,25 @@ _NEW_TYPE_DECL = re.compile(
 class CondReturnEvidence(BaseEvidence):
     """Evidences specific to ``condBlockRetAdd``.
 
-    The last three fields are v0.3.1 false-positive filters introduced
-    after manual inspection of detector output on real repositories.
+    Fields ``is_instanceof_guard``, ``is_authorization_guard``, and
+    ``match_count`` are v0.3.1 false-positive filters from manual inspection
+    of jenkinsci/jenkins output.
+
+    ``is_new_file_guard`` and ``is_pure_new_state`` are v0.4.0 additions
+    grounded in the Sobreira et al. (2018) pattern definition: a fix patches
+    *existing* logic; guards in brand-new files or guarding purely new state
+    are structural indicators of feature code, not repairs.
     """
 
     has_guard_added: bool
     cond_return_form: CondReturnKind
-    is_instanceof_guard: bool          # condition uses Java ``instanceof``
-    is_authorization_guard: bool        # condition contains permission/flag tokens
-    match_count: int                    # how many individual guards fire in this commit
+    is_instanceof_guard: bool          # condition uses Java 21 ``instanceof Type var``
+    is_authorization_guard: bool       # condition contains permission/role/flag tokens
+    match_count: int                   # how many individual guards fire in this commit
+    is_new_file_guard: bool            # at least one guard-bearing file is brand-new
+    is_pure_new_state: bool            # no context signal and no removed-line signal
+    is_enum_comparison: bool           # condition compares against an enum/constant value
+    is_refactor_or_migration: bool     # commit message indicates migration/dependency bump
 
 
 # ============================================================================
@@ -375,6 +425,15 @@ def is_bugfix_message(message: str) -> bool:
     return any(kw in lower for kw in config.BUGFIX_KEYWORDS)
 
 
+def is_refactor_message(message: str) -> bool:
+    """True when the commit message suggests a migration, dependency bump, or
+    large-scale refactor rather than a targeted bug fix."""
+    if not message:
+        return False
+    lower = message.lower()
+    return any(kw in lower for kw in config.REFACTOR_KEYWORDS)
+
+
 def diff_size_lines(files: Sequence[FileDiff]) -> int:
     return sum(len(f.added_lines) + len(f.removed_lines) for f in files)
 
@@ -409,6 +468,7 @@ class CondBlockRetAddDetector(PatternDetector):
         match_count = 0
         is_instanceof = False
         is_auth = False
+        is_enum = False
         for f in target_files:
             lines = f.added_with_lineno or tuple(
                 (i + 1, line) for i, line in enumerate(f.added_lines)
@@ -427,13 +487,29 @@ class CondBlockRetAddDetector(PatternDetector):
                         is_instanceof = True
                     if _AUTHORIZATION_RE.search(cond_text):
                         is_auth = True
+                    if _ENUM_COMPARISON.search(cond_text):
+                        is_enum = True
 
         guard_added = form is not CondReturnKind.NONE
         replaces_use = any(fix_replaces_existing_use(f) for f in target_files)
         var_used_before = any(condition_var_used_before(f) for f in target_files)
         bugfix = is_bugfix_message(commit.message)
+        refactor = is_refactor_message(commit.message)
         size = diff_size_lines(commit.files)
         tests_only = touches_test_files_only(commit.files)
+
+        # v0.4.0 signals — only meaningful when a guard was actually found.
+        new_file_guard = guard_added and any(
+            f.status == "added"
+            for f in target_files
+            if detect_cond_return_in_file(f) is not CondReturnKind.NONE
+        )
+        pure_new_state = (
+            guard_added
+            and not replaces_use
+            and not var_used_before
+            and not new_file_guard  # new-file case handled by its own penalty
+        )
 
         return CondReturnEvidence(
             has_guard_added=guard_added,
@@ -446,6 +522,10 @@ class CondBlockRetAddDetector(PatternDetector):
             is_instanceof_guard=is_instanceof,
             is_authorization_guard=is_auth,
             match_count=match_count,
+            is_new_file_guard=new_file_guard,
+            is_pure_new_state=pure_new_state,
+            is_enum_comparison=is_enum,
+            is_refactor_or_migration=refactor,
         )
 
     def score(self, evidence: BaseEvidence) -> float:
@@ -476,9 +556,21 @@ class CondBlockRetAddDetector(PatternDetector):
             total -= PENALTY_AUTHORIZATION_GUARD
         if (
             evidence.match_count > LARGE_REFACTOR_MATCH_COUNT
-            and evidence.diff_size_lines > LARGE_REFACTOR_DIFF_LINES
+            and evidence.diff_size_lines > COND_LARGE_REFACTOR_DIFF_LINES
         ):
             total -= PENALTY_LARGE_REFACTOR
+
+        # v0.4.0 FP filters: definition-grounded penalties.
+        if evidence.is_new_file_guard:
+            total -= PENALTY_NEW_FILE_GUARD
+        if evidence.is_pure_new_state:
+            total -= PENALTY_PURE_NEW_STATE
+
+        # v0.5.0 FP filters.
+        if evidence.is_enum_comparison:
+            total -= PENALTY_ENUM_COMPARISON
+        if evidence.is_refactor_or_migration:
+            total -= PENALTY_REFACTOR_OR_MIGRATION
 
         total = max(0.0, min(1.0, total))
         return round(total, 4)

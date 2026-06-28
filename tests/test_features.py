@@ -76,6 +76,37 @@ def test_detect_returns_none_when_no_null_logic():
     assert detect_null_check(added) is NullCheckKind.NONE
 
 
+# --- guard_wrap (negative-polarity null check, missNullCheckN shape) --------
+def test_detect_guard_wrap_when_only_not_null_if_present():
+    added = ("if (data != null) {", "value = data.process();", "}")
+    assert detect_null_check(added) is NullCheckKind.GUARD_WRAP
+
+
+def test_classify_line_recognises_guard_wrap():
+    assert classify_line("if (this.dataset != null) {") is NullCheckKind.GUARD_WRAP
+    assert classify_line("if (owner != null) {") is NullCheckKind.GUARD_WRAP
+
+
+def test_guard_wrap_does_not_fire_on_loop_or_while_or_assert():
+    """``!= null`` is the most common Java idiom (loop conditions, while
+    guards, assertions). Restricting the regex to an ``if (`` opener must
+    keep these from being misclassified as a null-check fix."""
+    assert classify_line("while (cur != null) {") is NullCheckKind.NONE
+    assert classify_line("for (Node n = head; n != null; n = n.next) {") is NullCheckKind.NONE
+    assert classify_line("assert x != null;") is NullCheckKind.NONE
+
+
+def test_guard_wrap_does_not_override_existing_equals_comparison():
+    """A line with both polarities must still prefer the ``== null`` path
+    (unchanged priority order)."""
+    assert classify_line("if (a == null || b != null) return;") is NullCheckKind.GUARD_RETURN
+
+
+def test_detect_null_check_prefers_equals_polarity_when_both_present():
+    added = ("if (this.dataset == null) {", "return 0.0;", "}", "if (this.dataset != null) {", "use();", "}")
+    assert detect_null_check(added) is NullCheckKind.GUARD_RETURN
+
+
 def test_has_null_check_added_true_for_lang33():
     files = parse_unified_diff(_read("lang_33.diff"))
     assert has_null_check_added(files[0].added_lines) is True
@@ -136,6 +167,30 @@ def test_fix_replaces_existing_use_false_when_unrelated_removal():
 def test_fix_replaces_use_lang33_fixture():
     files = parse_unified_diff(_read("lang_33.diff"))
     assert fix_replaces_existing_use(files[0]) is True
+
+
+def test_fix_replaces_existing_use_true_for_guard_wrap_variable():
+    """The fix-replaces-use signal must also recognise the variable protected
+    by a ``!= null`` wrap (guard_wrap), not just ``== null`` forms."""
+    fd = FileDiff(
+        path="Foo.java",
+        patch="",
+        added_lines=("if (data != null) {", "value = data.process();", "}"),
+        removed_lines=("value = data.process();",),
+        context_lines=(),
+    )
+    assert fix_replaces_existing_use(fd) is True
+
+
+def test_variable_used_before_true_for_guard_wrap_variable_in_context():
+    fd = FileDiff(
+        path="Foo.java",
+        patch="",
+        added_lines=("if (data != null) {", "value = data.process();", "}"),
+        removed_lines=(),
+        context_lines=("Data data = repository.find(key);",),
+    )
+    assert variable_used_before(fd) is True
 
 
 # --- is_defensive_param_check (v0.3.2 — replaces old adds_new_method_declaration)
@@ -243,6 +298,108 @@ def test_is_defensive_param_check_handles_generics_in_param_list():
     assert is_defensive_param_check(fd) is True
 
 
+# --- v0.5.0: security keywords -----------------------------------------------
+def test_security_keyword_activates_is_likely_bugfix():
+    """Commit messages with '[SECURITY' or 'security' must set is_likely_bugfix."""
+    assert is_bugfix_message("[SECURITY-1234]") is True
+    assert is_bugfix_message("Fix security vulnerability in parser") is True
+    assert is_bugfix_message("security patch for session handling") is True
+
+
+def test_security_keyword_cve_activates_is_likely_bugfix():
+    assert is_bugfix_message("CVE-2025-1234 patch") is True
+    assert is_bugfix_message("Mitigate cve-2024-9999") is True
+
+
+def test_security_keyword_does_not_fire_on_unrelated_message():
+    assert is_bugfix_message("Add logging for performance") is False
+    assert is_bugfix_message("Migrate code base to Java 21") is False
+
+
+# --- v0.5.0: Optional/nonNull forms ------------------------------------------
+def test_optional_ofnullable_classified_as_optional_wrap():
+    """``Optional.ofNullable(x)`` is a null-safe wrapper — must be detected."""
+    assert classify_line("return Optional.ofNullable(value);") is NullCheckKind.OPTIONAL_WRAP
+
+
+def test_objects_nonnull_classified_as_optional_wrap():
+    """``Objects.nonNull(x)`` used as a predicate is a null guard."""
+    assert classify_line("if (Objects.nonNull(result)) {") is NullCheckKind.OPTIONAL_WRAP
+
+
+def test_objects_nonnull_method_ref_classified_as_optional_wrap():
+    """Stream filter with ``Objects::nonNull`` is a null guard in the detect aggregate."""
+    added = (".filter(Objects::nonNull)",)
+    assert has_null_check_added(added) is True
+    assert detect_null_check(added) is NullCheckKind.OPTIONAL_WRAP
+
+
+def test_optional_wrap_does_not_overshadow_require_non_null():
+    """requireNonNull always wins over Optional forms — priority order preserved."""
+    added = (
+        "Objects.requireNonNull(x);",
+        "return Optional.ofNullable(y);",
+    )
+    assert detect_null_check(added) is NullCheckKind.REQUIRE_NON_NULL
+
+
+# --- v0.5.0: refactor/migration penalty (missNullCheckP) --------------------
+def test_refactor_message_sets_is_refactor_in_evidence():
+    """Commit messages that describe migrations must set is_refactor_or_migration."""
+    fd = FileDiff(
+        path="Foo.java",
+        patch="",
+        added_lines=("if (x != null) { use(x); }",),
+        removed_lines=("use(x);",),
+        context_lines=(),
+    )
+    commit = _make_commit("Migrate code base to Java 21", (fd,))
+    ev = extract_evidence(commit)
+    assert ev.is_refactor_or_migration is True
+
+
+def test_dependency_update_sets_is_refactor_in_evidence():
+    fd = FileDiff(
+        path="Foo.java",
+        patch="",
+        added_lines=("if (x == null) return;",),
+        removed_lines=(),
+        context_lines=("Object x = get();",),
+    )
+    commit = _make_commit("Update dependency org.example to v2.0", (fd,))
+    ev = extract_evidence(commit)
+    assert ev.is_refactor_or_migration is True
+
+
+def test_refactor_penalty_reduces_score():
+    """is_refactor_or_migration must subtract enough to matter on a baseline candidate."""
+    fd = FileDiff(
+        path="Foo.java",
+        patch="",
+        added_lines=("if (x != null) { use(x); }",),
+        removed_lines=("use(x);",),
+        context_lines=("Object x = get();",),
+    )
+    commit_fix = _make_commit("Fix NPE in process", (fd,))
+    commit_refactor = _make_commit("Migrate code base to Java 21", (fd,))
+    score_fix = _DETECTOR.score(extract_evidence(commit_fix))
+    score_refactor = _DETECTOR.score(extract_evidence(commit_refactor))
+    assert score_refactor < score_fix
+
+
+def test_non_refactor_message_does_not_set_signal():
+    fd = FileDiff(
+        path="Foo.java",
+        patch="",
+        added_lines=("if (x == null) return null;",),
+        removed_lines=("return x.value();",),
+        context_lines=(),
+    )
+    commit = _make_commit("Fix NullPointerException in parser", (fd,))
+    ev = extract_evidence(commit)
+    assert ev.is_refactor_or_migration is False
+
+
 def test_is_defensive_param_check_handles_annotations_and_final():
     fd = FileDiff(
         path="Foo.java",
@@ -256,6 +413,66 @@ def test_is_defensive_param_check_handles_annotations_and_final():
         context_lines=(),
     )
     assert is_defensive_param_check(fd) is True
+
+
+def test_is_defensive_param_check_true_for_guard_wrap_on_new_method_param():
+    """Defensive coding via the negative-polarity wrap must trigger the
+    penalty exactly like the ``== null`` forms do."""
+    fd = FileDiff(
+        path="Foo.java",
+        patch="",
+        added_lines=(
+            "public void run(Foo foo) {",
+            "if (foo != null) {",
+            "foo.process();",
+            "}",
+            "}",
+        ),
+        removed_lines=(),
+        context_lines=(),
+    )
+    assert is_defensive_param_check(fd) is True
+
+
+# --- is_defensive_param_check + GitHub file ``status`` (new signal) --------
+def test_is_defensive_param_check_true_when_status_added_despite_removed_lines():
+    """``status == "added"`` is GitHub's authoritative signal that the file
+    did not exist before. It must let the defensive check run even if
+    ``removed_lines`` is (abnormally) non-empty, which the old
+    removed-lines-only guard would have blocked."""
+    fd = FileDiff(
+        path="Foo.java",
+        patch="",
+        added_lines=(
+            "public Result process(Input input) {",
+            "if (input == null) return Result.empty();",
+            "return Result.ok(input.value());",
+            "}",
+        ),
+        removed_lines=("\\ No newline at end of file",),
+        context_lines=(),
+        status="added",
+    )
+    assert is_defensive_param_check(fd) is True
+
+
+def test_is_defensive_param_check_false_when_removed_lines_and_status_modified():
+    """Default/explicit ``status == "modified"`` preserves the original
+    behaviour: any removed lines disable the defensive-check penalty."""
+    fd = FileDiff(
+        path="Foo.java",
+        patch="",
+        added_lines=(
+            "private void newHelper(Node n) {",
+            "if (n == null) return;",
+            "n.process();",
+            "}",
+        ),
+        removed_lines=("oldInlineCall(n);",),
+        context_lines=(),
+        status="modified",
+    )
+    assert is_defensive_param_check(fd) is False
 
 
 def test_is_defensive_param_check_false_on_lang33_fixture():
@@ -375,6 +592,19 @@ def test_find_matches_skips_test_files():
     assert len(matches) == 1
     assert matches[0].file_path == "src/main/java/Foo.java"
     assert matches[0].line_number == 10
+
+
+def test_find_matches_for_chart15_returns_both_polarities():
+    """Real Defects4J fixture (Chart-15) carries an ``== null`` guard_return
+    in one hunk and a ``!= null`` wrap in another. Before guard_wrap was
+    added, the second location was silently dropped by find_matches."""
+    files = parse_unified_diff(_read("chart_15.diff"))
+    commit = _make_commit("Fix NPE in PiePlot when dataset is null", files)
+    matches = find_matches(commit)
+    constructs = {m.construct for m in matches}
+    assert NullCheckKind.GUARD_RETURN in constructs
+    assert NullCheckKind.GUARD_WRAP in constructs
+    assert len(matches) == 2
 
 
 def test_extract_evidence_for_unrelated_commit():

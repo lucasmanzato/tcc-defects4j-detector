@@ -31,7 +31,7 @@ from _env import load_dotenv  # noqa: E402
 load_dotenv()
 
 from src import config  # noqa: E402
-from src.detector import detect  # noqa: E402
+from src.detector import detect, detect_multi  # noqa: E402
 from src.github_client import GitHubClient, GitHubError  # noqa: E402
 from src.logger import setup_logging  # noqa: E402
 from src.models import CommitCandidate  # noqa: E402
@@ -281,21 +281,28 @@ def _run_patterns(
     limit: int | None,
     min_score: float,
 ) -> dict[str, list[CommitCandidate]]:
-    """Run each requested pattern and return the candidates grouped by name.
+    """Run all requested patterns against the commit history.
 
-    Patterns are executed sequentially (one full commit walk per pattern)
-    because the orchestration scores commits against a single detector at a
-    time. Future versions can interleave to share the API budget.
+    When more than one pattern is requested, uses :func:`detect_multi` to
+    walk commits once and apply every detector per commit — cutting GitHub
+    API requests in half compared to one full walk per pattern.
+
+    When only one pattern is requested, falls back to the single-pattern
+    :func:`detect` path (identical behaviour to before this change).
     """
-    out: dict[str, list[CommitCandidate]] = {}
-    for name in pattern_names:
-        detector = get_detector(name)
+    if len(pattern_names) == 1:
+        name = pattern_names[0]
         banner(f"Padrão: {name}")
         candidates = detect(
-            repo, client, limit=limit, min_score=min_score, pattern=detector
+            repo, client, limit=limit, min_score=min_score, pattern=name
         )
-        out[name] = candidates
-    return out
+        return {name: candidates}
+
+    banner(f"Padrões: {', '.join(pattern_names)} (passagem única pelo histórico)")
+    detectors = [get_detector(name) for name in pattern_names]
+    return detect_multi(
+        repo, client, patterns=detectors, limit=limit, min_score=min_score
+    )
 
 
 def _print_pattern_summary(

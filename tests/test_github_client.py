@@ -73,6 +73,52 @@ def test_to_commit_drops_non_java_files():
     assert commit.files[0].path == "src/main/java/Foo.java"
 
 
+def test_to_commit_propagates_file_status_from_api():
+    raw = {
+        "sha": "deadbeef" * 5,
+        "html_url": "https://github.com/owner/repo/commit/x",
+        "commit": {
+            "message": "add new validator",
+            "author": {"name": "dev", "date": "2024-01-15T10:00:00Z"},
+        },
+        "files": [
+            {
+                "filename": "src/main/java/New.java",
+                "status": "added",
+                "patch": "@@ -0,0 +1,2 @@\n+if (x == null) return;\n+x.use();\n",
+            },
+            {
+                "filename": "src/main/java/Existing.java",
+                "status": "modified",
+                "patch": "@@ -1,1 +1,2 @@\n a\n+if (y == null) return;\n",
+            },
+        ],
+    }
+    commit = _to_commit("owner/repo", raw)
+    by_path = {f.path: f for f in commit.files}
+    assert by_path["src/main/java/New.java"].status == "added"
+    assert by_path["src/main/java/Existing.java"].status == "modified"
+
+
+def test_to_commit_defaults_status_to_modified_when_api_omits_it():
+    raw = {
+        "sha": "deadbeef" * 5,
+        "html_url": "https://github.com/owner/repo/commit/x",
+        "commit": {
+            "message": "fix",
+            "author": {"name": "dev", "date": "2024-01-15T10:00:00Z"},
+        },
+        "files": [
+            {
+                "filename": "src/main/java/Foo.java",
+                "patch": "@@ -1,1 +1,2 @@\n a\n+if (x == null) return;\n",
+            },
+        ],
+    }
+    commit = _to_commit("owner/repo", raw)
+    assert commit.files[0].status == "modified"
+
+
 def test_to_commit_returns_empty_files_when_no_java():
     raw = {
         "sha": "deadbeef" * 5,

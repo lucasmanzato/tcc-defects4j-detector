@@ -27,18 +27,28 @@ def parse_unified_diff(patch_text: str) -> tuple[FileDiff, ...]:
     return tuple(_to_file_diff(p) for p in patches)
 
 
-def parse_file_patch(patch_text: str, file_path: str) -> FileDiff:
+def parse_file_patch(patch_text: str, file_path: str, status: str = "modified") -> FileDiff:
     """Parse a patch that already targets a single file (GitHub `files[].patch`).
 
     GitHub returns per-file patches without the ``--- a/...`` header, so we
-    prepend a synthetic header before delegating to ``unidiff``.
+    prepend a synthetic header before delegating to ``unidiff``. ``status``
+    is GitHub's own per-file classification (``added``/``modified``/
+    ``renamed``/...); it is passed straight through to the resulting
+    :class:`FileDiff` rather than inferred from the patch content.
     """
     header = f"--- a/{file_path}\n+++ b/{file_path}\n"
     body = patch_text if patch_text.startswith("@@") else patch_text.lstrip("\n")
     patches = PatchSet.from_string(_normalize_line_endings(header + body))
     if not patches:
-        return FileDiff(path=file_path, patch=patch_text, added_lines=(), removed_lines=(), context_lines=())
-    return _to_file_diff(patches[0], override_path=file_path, raw_patch=patch_text)
+        return FileDiff(
+            path=file_path,
+            patch=patch_text,
+            added_lines=(),
+            removed_lines=(),
+            context_lines=(),
+            status=status,
+        )
+    return _to_file_diff(patches[0], override_path=file_path, raw_patch=patch_text, status=status)
 
 
 def normalize_line(line: str) -> str:
@@ -83,7 +93,12 @@ def _normalize_line_endings(text: str) -> str:
     )
 
 
-def _to_file_diff(patched_file, override_path: str | None = None, raw_patch: str | None = None) -> FileDiff:
+def _to_file_diff(
+    patched_file,
+    override_path: str | None = None,
+    raw_patch: str | None = None,
+    status: str = "modified",
+) -> FileDiff:
     added: list[str] = []
     added_with_lineno: list[tuple[int, str]] = []
     removed: list[str] = []
@@ -111,4 +126,5 @@ def _to_file_diff(patched_file, override_path: str | None = None, raw_patch: str
             for lineno, text in added_with_lineno
             if not is_noise_line(text)
         ),
+        status=status,
     )

@@ -59,6 +59,13 @@ DEFAULT_MIN_SCORE = 0.7
 # heuristic; we cap their confidence at "medium" even if the score is high.
 LARGE_DIFF_LINES = 200
 
+# Lower threshold used by condBlockRetAdd's large-refactor penalty.
+# condBlockRetAdd fires on many more structural patterns than missNullCheckP,
+# so a smaller diff can already represent a refactor rather than a targeted fix.
+# Kept separate so changing the global confidence threshold does not
+# inadvertently affect the condBlockRetAdd score penalty.
+COND_LARGE_REFACTOR_DIFF_LINES = 150
+
 # --- bugfix message keywords -------------------------------------------------
 BUGFIX_KEYWORDS: tuple[str, ...] = (
     "npe",
@@ -75,6 +82,26 @@ BUGFIX_KEYWORDS: tuple[str, ...] = (
     "fixes #",
     "bug fix",
     "bugfix",
+    # security patches are bug fixes too
+    "security",
+    "vulnerability",
+    "cve-",
+    "[security",
+    "security fix",
+    "security patch",
+)
+
+# Commit messages that suggest refactoring, migration, or dependency bumps
+# rather than a targeted bug fix. Used by both detectors to apply a penalty.
+REFACTOR_KEYWORDS: tuple[str, ...] = (
+    "update dependency",
+    "upgrade dependency",
+    "bump ",
+    "migrate to",
+    "migrate code base",
+    "migration",
+    "update version",
+    "refactor",
 )
 
 # --- diff filtering ----------------------------------------------------------

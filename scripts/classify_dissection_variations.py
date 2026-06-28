@@ -28,6 +28,7 @@ KIND_LABEL = {
     NullCheckKind.GUARD_BLOCK: "guard_block — bloco alternativo (`if vazio → ...`)",
     NullCheckKind.TERNARY: "ternary — operador inline (`vazio ? ... : ...`)",
     NullCheckKind.REQUIRE_NON_NULL: "requireNonNull — biblioteca",
+    NullCheckKind.GUARD_WRAP: "guard_wrap — embrulha lógica existente (`if (x != vazio) { ... }`)",
     NullCheckKind.NONE: "(não classificado)",
 }
 
@@ -107,6 +108,7 @@ def render(rows: list[dict], counts: dict[NullCheckKind, int]) -> str:
         NullCheckKind.GUARD_BLOCK,
         NullCheckKind.TERNARY,
         NullCheckKind.REQUIRE_NON_NULL,
+        NullCheckKind.GUARD_WRAP,
         NullCheckKind.NONE,
     ):
         c = counts.get(kind, 0)

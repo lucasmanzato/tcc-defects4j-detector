@@ -14,6 +14,8 @@ class NullCheckKind(str, Enum):
     GUARD_BLOCK = "guard_block"
     TERNARY = "ternary"
     REQUIRE_NON_NULL = "requireNonNull"
+    GUARD_WRAP = "guard_wrap"
+    OPTIONAL_WRAP = "optional_wrap"  # Optional.ofNullable / Objects.nonNull forms
 
 
 ConfidenceLevel = Literal["low", "medium", "high"]
@@ -34,6 +36,15 @@ class FileDiff:
     removed_lines: tuple[str, ...]
     context_lines: tuple[str, ...]
     added_with_lineno: tuple[tuple[int, str], ...] = ()
+    status: str = "modified"
+    """GitHub's per-file status (``added``, ``modified``, ``renamed``, ...).
+
+    Authoritative signal for "this file did not exist before the commit" —
+    more reliable than inferring "pure addition" from an empty
+    ``removed_lines`` tuple, which a diff with no GitHub metadata (e.g. a
+    raw Defects4J diff parsed by :func:`parse_unified_diff`) cannot provide.
+    Defaults to ``"modified"`` for callers that lack this metadata.
+    """
 
 
 @dataclass(frozen=True)

@@ -23,6 +23,7 @@ def _ev(
     bugfix: bool = True,
     size: int = 10,
     tests_only: bool = False,
+    refactor: bool = False,
 ) -> Evidence:
     return Evidence(
         has_null_check_added=has_null,
@@ -30,6 +31,7 @@ def _ev(
         fix_replaces_existing_use=replaces_use,
         var_was_used_before=used_before,
         is_defensive_param_check=defensive_param,
+        is_refactor_or_migration=refactor,
         is_likely_bugfix=bugfix,
         diff_size_lines=size,
         touches_test_files_only=tests_only,

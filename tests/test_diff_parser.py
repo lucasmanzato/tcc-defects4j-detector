@@ -65,6 +65,32 @@ def test_parse_file_patch_synthesises_headers():
     assert "b" in fd.removed_lines
 
 
+def test_parse_file_patch_defaults_status_to_modified():
+    fd = parse_file_patch("@@ -1,1 +1,1 @@\n-a\n+b\n", "Foo.java")
+    assert fd.status == "modified"
+
+
+def test_parse_file_patch_propagates_explicit_status():
+    fd = parse_file_patch("@@ -0,0 +1,1 @@\n+a\n", "Foo.java", status="added")
+    assert fd.status == "added"
+
+
+def test_parse_unified_diff_defaults_status_to_modified():
+    files = parse_unified_diff(_read("lang_33.diff"))
+    assert files[0].status == "modified"
+
+
+def test_parse_chart15_fixture_has_both_polarities_in_same_diff():
+    """Defects4J Chart-15 adds an ``== null`` guard_return in one hunk and a
+    ``!= null`` wrap (no return/throw) in another — the real-world shape
+    that motivates the ``guard_wrap`` construct."""
+    files = parse_unified_diff(_read("chart_15.diff"))
+    assert len(files) == 1
+    joined = " ".join(files[0].added_lines)
+    assert "this.dataset == null" in joined
+    assert "this.dataset != null" in joined
+
+
 @pytest.mark.parametrize(
     "raw,expected",
     [

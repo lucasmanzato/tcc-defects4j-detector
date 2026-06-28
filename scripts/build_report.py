@@ -18,6 +18,7 @@ CONSTRUCT_LABELS: dict[str, str] = {
     "guard_block": "Verificação que executa caminho alternativo (`if vazio → ...`)",
     "ternary": "Verificação inline (operador ternário `vazio ? ... : ...`)",
     "requireNonNull": "Verificação via biblioteca (`Objects.requireNonNull`)",
+    "guard_wrap": "Verificação que embrulha lógica existente (`if (x != vazio) { ... }`)",
 }
 
 
