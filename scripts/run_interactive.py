@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import re
+import subprocess
 import sys
 import time
 from dataclasses import asdict
@@ -36,10 +37,6 @@ from src.github_client import GitHubClient, GitHubError  # noqa: E402
 from src.logger import setup_logging  # noqa: E402
 from src.models import CommitCandidate  # noqa: E402
 from src.patterns import PATTERNS, get_detector  # noqa: E402
-
-# Import the report builder from the sibling script so we don't duplicate
-# rendering logic.
-import build_report  # noqa: E402
 
 REPO_RE = re.compile(r"^[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+$")
 URL_RE = re.compile(r"github\.com[/:]([A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+)")
@@ -142,14 +139,13 @@ def build_summary(candidates: list[CommitCandidate], pattern: str, repo: str, mi
     }
 
 
-def write_outputs(repo: str, candidates: list[CommitCandidate], min_score: float, pattern: str) -> tuple[Path, Path]:
+def write_outputs(repo: str, candidates: list[CommitCandidate], min_score: float, pattern: str) -> Path:
     repo_slug = repo.replace("/", "_").lower()
     # ``pattern`` is part of the slug so running multiple patterns on the
     # same repo produces independent output files instead of overwriting.
     pattern_slug = re.sub(r"[^a-z0-9]+", "_", pattern.lower()).strip("_")
     slug = f"{repo_slug}__{pattern_slug}"
     json_path = ROOT / "results" / f"{slug}.json"
-    md_path = ROOT / "results" / f"{slug}_report.md"
 
     json_path.parent.mkdir(parents=True, exist_ok=True)
     summary = build_summary(candidates, pattern, repo, min_score)
@@ -161,10 +157,7 @@ def write_outputs(repo: str, candidates: list[CommitCandidate], min_score: float
         "candidates": [candidate_to_dict(c) for c in candidates],
     }
     json_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-
-    # Reuse the project's report builder to keep formatting consistent.
-    md_path.write_text(build_report.render([payload | {"_filename": json_path.name}]), encoding="utf-8")
-    return json_path, md_path
+    return json_path
 
 
 def main() -> int:
@@ -227,11 +220,13 @@ def main() -> int:
     print(f"Tempo total: {elapsed:.1f} segundos")
     print()
 
+    json_paths: list[Path] = []
     for pattern_name, candidates in results_by_pattern.items():
-        json_path, md_path = write_outputs(
-            repo, candidates, min_score, pattern_name
-        )
-        _print_pattern_summary(pattern_name, candidates, json_path, md_path)
+        json_path = write_outputs(repo, candidates, min_score, pattern_name)
+        _print_pattern_summary(pattern_name, candidates, json_path)
+        json_paths.append(json_path)
+
+    _prompt_ai_analysis(json_paths)
     return 0
 
 
@@ -309,7 +304,6 @@ def _print_pattern_summary(
     pattern_name: str,
     candidates: list[CommitCandidate],
     json_path: Path,
-    md_path: Path,
 ) -> None:
     occurrences = sum(len(c.matches) for c in candidates)
     files_touched = len({m.file_path for c in candidates for m in c.matches})
@@ -323,7 +317,6 @@ def _print_pattern_summary(
     print(f"Pontuação 1.00 (acerto):     {perfect}")
     print(f"Confiança alta:              {high} de {len(candidates)}")
     print()
-    print(f"Relatório legível:  {md_path}")
     print(f"JSON detalhado:     {json_path}")
     if candidates:
         print()
@@ -332,6 +325,30 @@ def _print_pattern_summary(
             msg = c.commit.message.splitlines()[0][:70] if c.commit.message else ""
             print(f"  {c.score:.2f} {c.confidence:6s}  {c.commit.sha[:10]}  {msg}")
     print()
+
+
+def _prompt_ai_analysis(json_paths: list[Path]) -> None:
+    """Pergunta se o usuário quer rodar a análise com IA (Ollama)."""
+    print()
+    print("-" * 60)
+    ans = prompt("Rodar análise com IA local (Ollama/llama3.2)? (s/n)", default="n").strip().lower()
+    if ans not in {"s", "sim", "y", "yes"}:
+        return
+
+    ai_script = Path(__file__).resolve().parent / "analyze_with_ai.py"
+    if not ai_script.exists():
+        print(f"Script não encontrado: {ai_script}", file=sys.stderr)
+        return
+
+    cmd = [sys.executable, str(ai_script)]
+    for p in json_paths:
+        cmd += ["--file", str(p)]
+
+    print()
+    print(f"Iniciando análise com IA sobre {len(json_paths)} arquivo(s)...")
+    print("(certifique-se de que o Ollama está rodando: ollama serve)")
+    print()
+    subprocess.run(cmd)
 
 
 if __name__ == "__main__":

@@ -11,3 +11,6 @@ vendor/
 *.swp
 .idea/
 .vscode/
+
+# log bruto de sessoes do Claude Code (contem token)
+backup_sessoes/

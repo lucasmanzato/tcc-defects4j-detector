@@ -123,7 +123,7 @@ class NullCheckEvidence(BaseEvidence):
 
     ``is_defensive_param_check`` replaces the v0.2.0/v0.3.1
     ``adds_new_method_declaration`` filter. It is a refinement based on the
-    Defensive Programming literature (Meyer 1992, Pan et al. 2009): a null
+    design-by-contract distinction between preconditions and fixes: a null
     check added in a freshly declared method, on a *parameter* of that
     method, is canonical defensive coding rather than a bug fix. The same
     pure-addition with a null check on a *local* variable, field, or method
@@ -216,8 +216,8 @@ def is_defensive_param_check(file_diff: FileDiff) -> bool:
     Concretely: the file is a pure addition (no removed lines) AND it
     declares a method whose parameter list contains the variable that the
     null check protects. This is the canonical "Introduce Assertion" pattern
-    (Fowler, *Refactoring*) applied at the method boundary, classified by
-    Meyer (1992) as a precondition responsibility, not a fix.
+    (Fowler, *Refactoring*) applied at the method boundary: an explicit
+    precondition, not a fix.
 
     Returns False — i.e. the file looks like a *real* fix — when:
 

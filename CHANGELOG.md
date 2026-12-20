@@ -8,7 +8,7 @@ métricas de cada estágio.
 
 ---
 
-## v0.3.2-defensive-param-check — Refinamento do filtro de "novo método" para `missNullCheckP` (2026-06-02)
+## v0.3.2-defensive-param-check — Refinamento do filtro de "novo método" para `missNullCheckP` (2026-06-15)
 
 **Status:** funcional · recall 100% mantido · filtro mais específico
 (estrutural) com fundamentação em literatura acadêmica.
@@ -34,11 +34,11 @@ distinção.
 
 Duas linhas da literatura suportam o refinamento implementado:
 
-**1. Defensive programming (Bertrand Meyer, 1992)** — *"Applying 'design
-by contract'"*, IEEE Computer 25(10). Meyer estabelece que a verificação
-de **preconditions nos parâmetros** de um método é responsabilidade do
-cliente, classificada como **decisão de design**, não como correção de
-falha.
+**1. Programação por contrato (Francisco, 2012)** — *"Contract-Java:
+Programação por Contrato em Java"*, Universidade de Aveiro. Uma
+verificação em parâmetro de método é uma **pré-condição** explícita do
+método, ou seja, programação defensiva, e não a correção de um uso
+previamente desprotegido. É a mesma referência usada na monografia.
 
 **2. Bug-fix patterns (Pan, Kim, Whitehead, 2009)** — *"Toward an
 understanding of bug fix patterns"*, Empirical Software Engineering
@@ -135,7 +135,7 @@ construtores, overrides, e a distinção entre param vs. local var.
 
 ---
 
-## v0.3.1-fp-categories — Filtros de FP para `condBlockRetAdd` (2026-06-02)
+## v0.3.1-fp-categories — Filtros de FP para `condBlockRetAdd` (2026-06-09)
 
 **Status:** funcional · recall 98% mantido no `condBlockRetAdd` · FPs no
 estudo de caso `jenkinsci/jenkins` reduzidos em ~56% nas ocorrências.
@@ -206,7 +206,7 @@ repositórios reais — exatamente o resultado pretendido.
 
 ---
 
-## v0.3.0-multi-pattern — Suporte a múltiplos padrões (2026-06-02)
+## v0.3.0-multi-pattern — Suporte a múltiplos padrões (2026-06-08 a 2026-06-09)
 
 **Status:** em desenvolvimento · adiciona o padrão `condBlockRetAdd` ao lado
 do `missNullCheckP`, demonstrando que a arquitetura é genérica e
@@ -380,7 +380,7 @@ da regra. Marcado como trabalho futuro.
 
 ---
 
-## v0.2.0-fp-filter — Filtros para reduzir falsos positivos (2026-05-02)
+## v0.2.0-fp-filter — Filtros para reduzir falsos positivos (2026-05-26)
 
 **Status:** funcional · recall 100% no ground truth (mantido) · FPs reduzidos
 em ~29% no estudo de caso `google/error-prone`.
@@ -516,7 +516,7 @@ explorar essa fronteira com sinais mais refinados.
 
 ---
 
-## v0.1.0-baseline — Detector estrutural funcional (2026-05-02)
+## v0.1.0-baseline — Detector estrutural funcional (2026-04-25 a 2026-05-26)
 
 **Status:** funcional · recall 100% no ground truth · produz falsos
 positivos (commits de código novo defensivo, sem ser correção de bug).
